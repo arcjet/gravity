@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/tetratelabs/wazero"
 )
 
 type SlogLogger struct{}
@@ -21,7 +23,7 @@ func (Utils) Uppercase(ctx context.Context, value string) string {
 }
 
 func TestBasic(t *testing.T) {
-	fac, err := NewBasicFactory(t.Context(), SlogLogger{}, Utils{})
+	fac, err := NewBasicFactory(t.Context(), wazero.NewRuntimeConfig(), SlogLogger{}, Utils{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestBasic(t *testing.T) {
 }
 
 func TestNoPrimitiveCleanup(t *testing.T) {
-	fac, err := NewBasicFactory(t.Context(), SlogLogger{}, Utils{})
+	fac, err := NewBasicFactory(t.Context(), wazero.NewRuntimeConfig(), SlogLogger{}, Utils{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,10 @@ func TestNoPrimitiveCleanup(t *testing.T) {
 	}
 	defer ins.Close(t.Context())
 
-	actual := ins.Primitive(t.Context())
+	actual, err := ins.Primitive(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const expected = true
 	if actual != expected {
@@ -66,7 +71,7 @@ func TestNoPrimitiveCleanup(t *testing.T) {
 }
 
 func TestNoOptionalPrimitiveCleanup(t *testing.T) {
-	fac, err := NewBasicFactory(t.Context(), SlogLogger{}, Utils{})
+	fac, err := NewBasicFactory(t.Context(), wazero.NewRuntimeConfig(), SlogLogger{}, Utils{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,19 +83,23 @@ func TestNoOptionalPrimitiveCleanup(t *testing.T) {
 	}
 	defer ins.Close(t.Context())
 
-	actual, ok := ins.OptionalPrimitive(t.Context(), true)
-	if !ok {
+	in := true
+	actual, err := ins.OptionalPrimitive(t.Context(), &in)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if actual == nil {
+		t.Fatal("expected non-nil option result")
 	}
 
 	const expected = true
-	if actual != expected {
-		t.Errorf("expected: %t, but got: %t", expected, actual)
+	if *actual != expected {
+		t.Errorf("expected: %t, but got: %t", expected, *actual)
 	}
 }
 
 func TestResultPrimitiveCleanup(t *testing.T) {
-	fac, err := NewBasicFactory(t.Context(), SlogLogger{}, Utils{})
+	fac, err := NewBasicFactory(t.Context(), wazero.NewRuntimeConfig(), SlogLogger{}, Utils{})
 	if err != nil {
 		t.Fatal(err)
 	}

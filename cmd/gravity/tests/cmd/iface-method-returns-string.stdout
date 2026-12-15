@@ -4,8 +4,11 @@ package example
 
 import "context"
 import "errors"
+import "fmt"
 import "github.com/tetratelabs/wazero"
 import "github.com/tetratelabs/wazero/api"
+import "sync"
+import "unicode/utf8"
 
 import _ "embed"
 
@@ -19,22 +22,99 @@ type IExampleRuntime interface {
 	Arch(
 		ctx context.Context,
 	) string
+	GetU32(
+		ctx context.Context,
+	) uint32
+	GetU8(
+		ctx context.Context,
+	) uint8
+	GetS8(
+		ctx context.Context,
+	) int8
+	GetU16(
+		ctx context.Context,
+	) uint16
+	GetS16(
+		ctx context.Context,
+	) int16
+	GetS32(
+		ctx context.Context,
+	) int32
+	GetU64(
+		ctx context.Context,
+	) uint64
+	GetS64(
+		ctx context.Context,
+	) int64
+	GetF32(
+		ctx context.Context,
+	) float32
+	GetF64(
+		ctx context.Context,
+	) float64
+	GetChar(
+		ctx context.Context,
+	) rune
 	Puts(
 		ctx context.Context,
 		msg string,
 	)
 }
+// exportedFunctions memoizes api.Module.ExportedFunction for one module
+// instance. Like the instance, it is not safe for concurrent use.
+type exportedFunctions struct {
+	module api.Module
+	byName map[string]api.Function
+}
+
+func newExportedFunctions(module api.Module) *exportedFunctions {
+	return &exportedFunctions{module: module, byName: map[string]api.Function{}}
+}
+
+func (e *exportedFunctions) get(name string) api.Function {
+	if f, ok := e.byName[name]; ok {
+		return f
+	}
+	f := e.module.ExportedFunction(name)
+	e.byName[name] = f
+	return f
+}
+
+// exportedFunctionCache finds the memo of the module a host function was
+// called from.
+type exportedFunctionCache struct {
+	byModule sync.Map
+}
+
+func (c *exportedFunctionCache) lookup(module api.Module, name string) api.Function {
+	if e, ok := c.byModule.Load(module); ok {
+		return e.(*exportedFunctions).get(name)
+	}
+	return module.ExportedFunction(name)
+}
 
 type ExampleFactory struct {
 	runtime wazero.Runtime
 	module wazero.CompiledModule
+	exports *exportedFunctionCache
 }
 
+// NewExampleFactory returns a factory for instances of the guest, whose wazero
+// runtime is configured by config; wazero.NewRuntimeConfig() is wazero's default.
+// config.WithCloseOnContextDone(true) stops a guest call when its context is done,
+// at a cost on every call into the guest, and closes the instance the call was
+// made on, which must not be used again. config.WithMemoryLimitPages bounds the
+// memory of each instance.
+// Every instance the factory creates shares the host-interface implementations
+// passed here, so they must be safe for concurrent use when instances run on
+// separate goroutines.
 func NewExampleFactory(
 	ctx context.Context,
+	config wazero.RuntimeConfig,
 	runtime IExampleRuntime,
 ) (*ExampleFactory, error) {
-	wazeroRuntime := wazero.NewRuntime(ctx)
+	wazeroRuntime := wazero.NewRuntimeWithConfig(ctx, config)
+	gravityExportCache := &exportedFunctionCache{}
 
 	_, err0 := wazeroRuntime.NewHostModuleBuilder("arcjet:example/runtime").
 	NewFunctionBuilder().
@@ -45,7 +125,7 @@ func NewExampleFactory(
 	) {
 		value0 := runtime.Os(ctx, )
 		memory1 := mod.Memory()
-		realloc1 := mod.ExportedFunction("cabi_realloc")
+		realloc1 := gravityExportCache.lookup(mod, "cabi_realloc")
 		ptr1, len1, err1 := writeString(ctx, value0, memory1, realloc1)
 		if err1 != nil {
 			panic(err1)
@@ -62,7 +142,7 @@ func NewExampleFactory(
 	) {
 		value0 := runtime.Arch(ctx, )
 		memory1 := mod.Memory()
-		realloc1 := mod.ExportedFunction("cabi_realloc")
+		realloc1 := gravityExportCache.lookup(mod, "cabi_realloc")
 		ptr1, len1, err1 := writeString(ctx, value0, memory1, realloc1)
 		if err1 != nil {
 			panic(err1)
@@ -75,12 +155,125 @@ func NewExampleFactory(
 	WithFunc(func(
 		ctx context.Context,
 		mod api.Module,
+	) uint32{
+		value0 := runtime.GetU32(ctx, )
+		result1 := uint32(value0)
+		return result1
+	}).
+	Export("get-u32").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint32{
+		value0 := runtime.GetU8(ctx, )
+		value1 := uint32(value0)
+		return value1
+	}).
+	Export("get-u8").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint32{
+		value0 := runtime.GetS8(ctx, )
+		value1 := uint32(value0)
+		return value1
+	}).
+	Export("get-s8").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint32{
+		value0 := runtime.GetU16(ctx, )
+		value1 := uint32(value0)
+		return value1
+	}).
+	Export("get-u16").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint32{
+		value0 := runtime.GetS16(ctx, )
+		value1 := uint32(value0)
+		return value1
+	}).
+	Export("get-s16").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint32{
+		value0 := runtime.GetS32(ctx, )
+		value1 := uint32(value0)
+		return value1
+	}).
+	Export("get-s32").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint64{
+		value0 := runtime.GetU64(ctx, )
+		value1 := uint64(value0)
+		return value1
+	}).
+	Export("get-u64").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint64{
+		value0 := runtime.GetS64(ctx, )
+		value1 := uint64(value0)
+		return value1
+	}).
+	Export("get-s64").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) float32{
+		value0 := runtime.GetF32(ctx, )
+		result1 := value0
+		return result1
+	}).
+	Export("get-f32").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) float64{
+		value0 := runtime.GetF64(ctx, )
+		result1 := value0
+		return result1
+	}).
+	Export("get-f64").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
+	) uint32{
+		value0 := runtime.GetChar(ctx, )
+		value1 := uint32(value0)
+		return value1
+	}).
+	Export("get-char").
+	NewFunctionBuilder().
+	WithFunc(func(
+		ctx context.Context,
+		mod api.Module,
 		arg0 uint32,
 		arg1 uint32,
 	) {
 		buf0, ok0 := mod.Memory().Read(arg0, arg1)
 		if !ok0 {
 			panic(errors.New("failed to read bytes from memory"))
+		}
+		if !utf8.Valid(buf0) {
+			panic(errors.New("invalid UTF-8 in string received from the guest"))
 		}
 		str0 := string(buf0)
 		runtime.Puts(ctx, str0)
@@ -100,26 +293,40 @@ func NewExampleFactory(
 	return &ExampleFactory{
 		runtime: wazeroRuntime,
 		module: module,
+		exports: gravityExportCache,
 	}, nil
 }
 
 func (f *ExampleFactory) Instantiate(ctx context.Context) (*ExampleInstance, error) {
-	if module, err := f.runtime.InstantiateModule(ctx, f.module, wazero.NewModuleConfig()); err != nil {
+	// An anonymous module: wazero refuses a second module of the same name
+	// in one runtime, and every instance of this factory is the same module.
+	module, err := f.runtime.InstantiateModule(ctx, f.module, wazero.NewModuleConfig().WithName(""))
+	if err != nil {
 		return nil, err
-	} else {
-		return &ExampleInstance{module}, nil
 	}
+	exports := newExportedFunctions(module)
+	f.exports.byModule.Store(module, exports)
+	return &ExampleInstance{module: module, exports: exports, cache: f.exports}, nil
 }
 
 func (f *ExampleFactory) Close(ctx context.Context) {
 	f.runtime.Close(ctx)
 }
 
+// An instance is one guest module. It is not safe for concurrent use:
+// instantiate one per goroutine. A host implementation must not call back
+// into the instance that called it: the instance reuses one api.Function per
+// export, and wazero's Function.Call must not be called again until the
+// previous Call returns. An instance whose call was stopped by a done context
+// is closed, and must not be used again.
 type ExampleInstance struct {
 	module api.Module
+	exports *exportedFunctions
+	cache *exportedFunctionCache
 }
 
 func (i *ExampleInstance) Close(ctx context.Context) error {
+	i.cache.byModule.Delete(i.module)
 	if err := i.module.Close(ctx); err != nil {
 		return err
 	}
@@ -128,13 +335,18 @@ func (i *ExampleInstance) Close(ctx context.Context) error {
 }
 
 // writeString will put a Go string into the Wasm memory following the Component
-// Model calling conventions, such as allocating memory with the realloc function
+// Model calling conventions, such as allocating memory with the realloc function.
+// The Component Model requires a string to be valid UTF-8, and a Go string can
+// hold any bytes, so writeString refuses one that is not.
 func writeString(
 	ctx context.Context,
 	s string,
 	memory api.Memory,
 	realloc api.Function,
 ) (uint64, uint64, error) {
+	if !utf8.ValidString(s) {
+		return 1, 0, errors.New("invalid UTF-8 in string passed to the guest")
+	}
 	if len(s) == 0 {
 		return 1, 0, nil
 	}
@@ -153,8 +365,8 @@ func writeString(
 
 func (i *ExampleInstance) Hello(
 	ctx context.Context,
-) (string, error) {
-	raw0, err0 := i.module.ExportedFunction("hello").Call(ctx, )
+) (_ string, gravity_err error) {
+	raw0, err0 := i.exports.get("hello").Call(ctx, )
 	if err0 != nil {
 		var default0 string
 		return default0, err0
@@ -164,12 +376,9 @@ func (i *ExampleInstance) Hello(
 	// deferring this, we ensure that no memory is corrupted before the function
 	// is done accessing it.
 	defer func() {
-		if postFn := i.module.ExportedFunction("cabi_post_hello"); postFn != nil {
+		if postFn := i.exports.get("cabi_post_hello"); postFn != nil {
 			if _, err := postFn.Call(ctx, raw0...); err != nil {
-				// If we get an error during cleanup, something really bad is
-				// going on, so we panic. Also, you can't return the error from
-				// the `defer`
-				panic(errors.New("failed to cleanup"))
+				gravity_err = errors.Join(gravity_err, fmt.Errorf("failed to clean up after hello: %w", err))
 			}
 		}
 	}()
@@ -199,6 +408,10 @@ func (i *ExampleInstance) Hello(
 			var default4 string
 			return default4, errors.New("failed to read bytes from memory")
 		}
+		if !utf8.Valid(buf4) {
+			var default4 string
+			return default4, errors.New("invalid UTF-8 in string received from the guest")
+		}
 		str4 := string(buf4)
 		value8 = str4
 	case 1:
@@ -217,11 +430,173 @@ func (i *ExampleInstance) Hello(
 			var default7 string
 			return default7, errors.New("failed to read bytes from memory")
 		}
+		if !utf8.Valid(buf7) {
+			var default7 string
+			return default7, errors.New("invalid UTF-8 in string received from the guest")
+		}
 		str7 := string(buf7)
 		err8 = errors.New(str7)
 	default:
 		err8 = errors.New("invalid variant discriminant for expected")
 	}
 	return value8, err8
+}
+
+func (i *ExampleInstance) CallGetU32(
+	ctx context.Context,
+) (_ uint32, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-u32").Call(ctx, )
+	if err0 != nil {
+		var default0 uint32
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := uint32(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetU8(
+	ctx context.Context,
+) (_ uint8, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-u8").Call(ctx, )
+	if err0 != nil {
+		var default0 uint8
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := uint8(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetS8(
+	ctx context.Context,
+) (_ int8, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-s8").Call(ctx, )
+	if err0 != nil {
+		var default0 int8
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := int8(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetU16(
+	ctx context.Context,
+) (_ uint16, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-u16").Call(ctx, )
+	if err0 != nil {
+		var default0 uint16
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := uint16(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetS16(
+	ctx context.Context,
+) (_ int16, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-s16").Call(ctx, )
+	if err0 != nil {
+		var default0 int16
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := int16(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetS32(
+	ctx context.Context,
+) (_ int32, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-s32").Call(ctx, )
+	if err0 != nil {
+		var default0 int32
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := int32(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetU64(
+	ctx context.Context,
+) (_ uint64, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-u64").Call(ctx, )
+	if err0 != nil {
+		var default0 uint64
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	value1 := uint64(results0)
+	return value1, nil
+}
+
+func (i *ExampleInstance) CallGetS64(
+	ctx context.Context,
+) (_ int64, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-s64").Call(ctx, )
+	if err0 != nil {
+		var default0 int64
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := int64(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetF32(
+	ctx context.Context,
+) (_ float32, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-f32").Call(ctx, )
+	if err0 != nil {
+		var default0 float32
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := api.DecodeF32(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetF64(
+	ctx context.Context,
+) (_ float64, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-f64").Call(ctx, )
+	if err0 != nil {
+		var default0 float64
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := api.DecodeF64(results0)
+	return result1, nil
+}
+
+func (i *ExampleInstance) CallGetChar(
+	ctx context.Context,
+) (_ rune, gravity_err error) {
+	raw0, err0 := i.exports.get("call-get-char").Call(ctx, )
+	if err0 != nil {
+		var default0 rune
+		return default0, err0
+	}
+
+	results0 := raw0[0]
+	result1 := rune(results0)
+	if !utf8.ValidRune(result1) {
+		var default1 rune
+		return default1, fmt.Errorf("invalid char value %#x", uint32(results0))
+	}
+	return result1, nil
 }
 

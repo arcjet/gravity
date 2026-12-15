@@ -30,6 +30,8 @@ pub enum GoType {
     Float32,
     /// 64-bit floating point
     Float64,
+    /// Unicode code point (`rune`, an alias of `int32`)
+    Rune,
     /// String type
     String,
     /// Error type (represents Result<None, String>)
@@ -46,6 +48,11 @@ pub enum GoType {
     Slice(Box<GoType>),
     /// Multi-return type (for functions returning arbitrary multiple values)
     // MultiReturn(Vec<GoType>),
+    /// Pointer to another type. Used as the canonical Go representation of
+    /// `option<T>` so the same lowering composes in every position (params,
+    /// return values, record fields, list elements). `nil` is `none`,
+    /// `&value` is `some`.
+    Pointer(Box<GoType>),
     /// User-defined type (records, enums, type aliases)
     UserDefined(String),
     /// Represents no value/void
@@ -85,13 +92,19 @@ impl GoType {
             | GoType::Int32
             | GoType::Int64
             | GoType::Float32
-            | GoType::Float64 => false,
+            | GoType::Float64
+            | GoType::Rune => false,
 
             // String and slices allocate memory and need cleanup
             GoType::String | GoType::Slice(_) => true,
 
             // Complex types need cleanup if their inner types do
             GoType::ValueOrOk(inner) => inner.needs_cleanup(),
+
+            // Pointer (representing option<T>) needs cleanup only when its
+            // inner type does. Strings and slices behind a pointer still own
+            // memory the guest allocated.
+            GoType::Pointer(inner) => inner.needs_cleanup(),
 
             // The inner type of `Err` is always a String so it requires cleanup
             // TODO(#91): Store the error type to check both inner types.
@@ -140,6 +153,7 @@ impl FormatInto<Go> for &GoType {
             GoType::Int64 => tokens.append(static_literal("int64")),
             GoType::Float32 => tokens.append(static_literal("float32")),
             GoType::Float64 => tokens.append(static_literal("float64")),
+            GoType::Rune => tokens.append(static_literal("rune")),
             GoType::String => tokens.append(static_literal("string")),
             GoType::Error => tokens.append(static_literal("error")),
             GoType::Interface => tokens.append(static_literal("interface{}")),
@@ -162,10 +176,10 @@ impl FormatInto<Go> for &GoType {
             // GoType::MultiReturn(typs) => {
             //     tokens.append(quote!($(for typ in typs join (, ) => $typ)))
             // }
-            // GoType::Pointer(typ) => {
-            //     tokens.append(static_literal("*"));
-            //     typ.as_ref().format_into(tokens);
-            // }
+            GoType::Pointer(typ) => {
+                tokens.append(static_literal("*"));
+                typ.as_ref().format_into(tokens);
+            }
             GoType::UserDefined(name) => {
                 let id = GoIdentifier::public(name);
                 id.format_into(tokens)
@@ -201,6 +215,7 @@ mod tests {
             (GoType::Int64, "int64"),
             (GoType::Float32, "float32"),
             (GoType::Float64, "float64"),
+            (GoType::Rune, "rune"),
             (GoType::String, "string"),
             (GoType::Error, "error"),
             (GoType::Interface, "interface{}"),

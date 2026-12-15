@@ -1,6 +1,8 @@
 > [!IMPORTANT]
 > This is a very early release of Gravity. Many WIT features are not yet implemented
-> and the project is is likely to change significantly as we develop it further.
+> and the project is likely to change significantly as we develop it further.
+> If you want to add functionality to Gravity, contact
+> [david@arcjet.com](mailto:david@arcjet.com) first to discuss your use cases.
 
 # Gravity
 
@@ -123,8 +125,25 @@ The generated code will define the `ExampleFactory` and `ExampleInstance`. Gener
 the factory is constructed once upon startup because it prepares all of the
 imports and compiles the WebAssembly, which can take a long time. In the example
 above, the `ExampleFactory` can be constructed with `NewExampleFactory` which is
-provided with a `context.Context` and a type implementing the `IExampleLogger`
-interface.
+provided with a `context.Context`, a `wazero.RuntimeConfig` and a type
+implementing the `IExampleLogger` interface.
+
+The runtime configuration decides whether a done context stops a guest call
+and how much memory a guest may have. `wazero.NewRuntimeConfig()` is wazero's
+default, in which a done context does not stop a call and a guest can grow its
+memory to 4 GiB:
+
+```go
+config := wazero.NewRuntimeConfig().
+  WithCloseOnContextDone(true).
+  WithMemoryLimitPages(512)
+factory, err := NewExampleFactory(ctx, config, logger)
+```
+
+`WithCloseOnContextDone(true)` makes every call into the guest slower,
+including the `cabi_realloc` call for each string or list an argument holds.
+A call stopped this way closes its instance, so instantiate a new one before
+calling the guest again.
 
 Any interfaces defined as imports to the world will have a corresponding
 interface definition in Go, as we saw the `IExampleLogger` above. This defines the
@@ -150,6 +169,12 @@ would call this like
 the return value is defined as a `result<string, string>`, it is translated into
 the idiomatic Go return type `(string, error)`.
 
+Every exported function returns an error, so a guest trap or a failed access to
+guest memory reaches the caller as an error rather than a panic. A function
+whose WIT result is a `T` other than `result` returns `(T, error)`, and one
+with no result returns `error`. For example, `export count: func() -> u32`
+becomes `Count(ctx context.Context) (uint32, error)`.
+
 When you are done with an instance, you are expected to call `Close` but you'll
 probably just want to `defer` it, like `defer inst.Close(ctx)`.
 
@@ -166,13 +191,14 @@ import (
   "testing"
 
   "github.com/stretchr/testify/require"
+  "github.com/tetratelabs/wazero"
 )
 
 func Test_Generated_Example(t *testing.T) {
   // Assuming you've generated mocks with Mockery
   logger := NewMockIBotsLogger(t)
   ctx := context.Background()
-  factory, err := NewExampleFactory(ctx, logger)
+  factory, err := NewExampleFactory(ctx, wazero.NewRuntimeConfig(), logger)
   require.NoError(t, err)
 
   instance, err := factory.Instantiate(ctx)

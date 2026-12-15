@@ -11,14 +11,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The job only reads the repository: it checks out, builds and tests.
+permissions:
+  contents: read
+
 jobs:
   gravity:
     name: Gravity tests
     runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
     steps:
       # Environment security
       - name: Step Security
-        uses: step-security/harden-runner@58077d3c7e43986b6b15fba718e8ea69e387dfcc # v2.15.1
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           disable-sudo-and-containers: true
           egress-policy: block
@@ -35,20 +42,22 @@ jobs:
       # Checkout
       # Most toolchains require checkout first
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step pushes or calls the API, so the token stays out of
+          # .git/config, where the build and `go generate` could read it.
+          persist-credentials: false
 
       # Language toolchains
       - name: Install Go
-        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
+      # The runner image ships rustup. With no toolchain argument it installs
+      # the toolchain, components and targets pinned in `rust-toolchain.toml`.
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        with:
-          # We start by installing the stable toolchain but the
-          # `rust-toolchain.toml` file takes precendence
-          toolchain: stable
+        run: rustup toolchain install --no-self-update
 
       - name: Inspect toolchain versions
         run: |
@@ -56,6 +65,22 @@ jobs:
           go version
 
       # Workflow
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      # Each wit-bindgen release requires one wit-component minor, and a build
+      # that mixes two wit-parser versions fails with mismatched Resolve types.
+      # Mirrors `just check-wit`.
+      - name: one version of each wit crate
+        run: |
+          bash scripts/check-wit-test.sh
+          bash scripts/check-wit.sh
+
+      # A rerun-if-changed path that does not exist makes cargo recompile
+      # gravity on every build. Mirrors `just check-build-script`.
+      - name: build.rs rebuilds only when HEAD moves
+        run: bash scripts/check-build-script.sh
 
       - name: cargo build
         run: cargo build --locked --verbose
