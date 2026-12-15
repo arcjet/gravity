@@ -27,7 +27,9 @@ token. This one-time setup must be in place:
 ## Process
 
 1. Set `version` in `cmd/gravity/Cargo.toml`, run `cargo build` so
-   `Cargo.lock` matches, and land the change on `main`.
+   `Cargo.lock` matches, and change the version on the first line of
+   `cmd/gravity/tests/cmd/help.stdout` and `version.stdout`. Land the change
+   on `main`.
 2. Tag that commit on `main` and push the tag:
 
    ```sh
