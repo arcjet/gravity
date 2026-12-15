@@ -22,7 +22,7 @@ impl Fixture {
             .select_world(&[package], None)
             .expect("fixture should declare one world");
         let mut sizes = SizeAlign::default();
-        sizes.fill(&resolve).expect("sizes should fill");
+        sizes.fill(&resolve, world_id).expect("sizes should fill");
         Self {
             resolve,
             world_id,

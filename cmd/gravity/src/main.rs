@@ -99,7 +99,7 @@ fn main() -> Result<ExitCode, ()> {
 
     let wasm_file = &format!("{}.wasm", selected_world.replace('-', "_"));
 
-    let Some((_, world)) = bindgen
+    let Some((world, _)) = bindgen
         .resolve
         .worlds
         .iter()
@@ -110,7 +110,7 @@ fn main() -> Result<ExitCode, ()> {
     };
 
     let mut sizes = SizeAlign::default();
-    if let Err(err) = sizes.fill(&bindgen.resolve) {
+    if let Err(err) = sizes.fill(&bindgen.resolve, world) {
         eprintln!("unable to compute type sizes: {err}");
         return Ok(ExitCode::FAILURE);
     }

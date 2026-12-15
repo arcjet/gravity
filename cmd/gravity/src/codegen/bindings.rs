@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use genco::{prelude::*, tokens::Tokens};
-use wit_bindgen_core::wit_parser::{Resolve, Result_, SizeAlign, Type, TypeDefKind, World};
+use wit_bindgen_core::wit_parser::{
+    Resolve, Result_, SizeAlign, Type, TypeDefKind, World, WorldId,
+};
 
 use crate::{
     codegen::{
@@ -18,6 +20,7 @@ use crate::{
 /// The WIT bindings for a world.
 pub struct Bindings<'a> {
     resolve: &'a Resolve,
+    world_id: WorldId,
     world: &'a World,
     /// The cumulative output tokens containing the Go bindings.
     // TODO(#16): Don't use the internal bindings.out field
@@ -32,11 +35,13 @@ pub struct Bindings<'a> {
 
 impl<'a> Bindings<'a> {
     /// Creates a new bindings generator for the selected world.
-    pub fn new(resolve: &'a Resolve, world: &'a World, sizes: &'a SizeAlign) -> Self {
+    pub fn new(resolve: &'a Resolve, world_id: WorldId, sizes: &'a SizeAlign) -> Self {
+        let world = &resolve.worlds[world_id];
         let world_name = &world.name;
         let wasm_var = GoIdentifier::private(format!("wasm-file-{world_name}"));
         Self {
             resolve,
+            world_id,
             world,
             out: Tokens::new(),
             raw_wasm_var: wasm_var,
@@ -85,7 +90,8 @@ impl<'a> Bindings<'a> {
             }
         }
 
-        let generator = ImportCodeGenerator::new(self.resolve, &analyzed, self.sizes);
+        let generator =
+            ImportCodeGenerator::new(self.resolve, self.world_id, &analyzed, self.sizes);
         let import_chains = generator.import_chains();
         generator.format_into(&mut self.out);
         (analyzed, import_chains)
@@ -131,7 +137,7 @@ impl<'a> Bindings<'a> {
     fn generate_exports(&mut self, imports: &AnalyzedImports) {
         let config = ExportConfig {
             instance: &imports.instance_name,
-            world: self.world,
+            world: self.world_id,
             resolve: self.resolve,
             sizes: self.sizes,
             analyzed_imports: imports,
@@ -163,7 +169,7 @@ mod tests {
 
     /// Generates the bindings for `fixture`'s world.
     fn generate(fixture: &Fixture) -> String {
-        let mut bindings = Bindings::new(&fixture.resolve, fixture.world(), &fixture.sizes);
+        let mut bindings = Bindings::new(&fixture.resolve, fixture.world_id, &fixture.sizes);
         bindings.generate();
         bindings.out.to_string().unwrap()
     }
