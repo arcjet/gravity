@@ -1,62 +1,65 @@
 # Release
 
-Publishing to crates.io is automated via GitHub Actions but requires a manual
-tag push to initiate.
+Pushing a `v*` tag runs the [Release workflow](.github/workflows/release.yml),
+which publishes `arcjet-gravity` to crates.io and creates a GitHub Release.
 
 ## Prerequisites
 
-The release workflow uses [crates.io Trusted Publishing][trusted-publishing]
-to authenticate via OIDC, so no long-lived `CARGO_REGISTRY_TOKEN` is required.
-The following one-time setup must be in place:
+The workflow authenticates to crates.io with
+[Trusted Publishing][trusted-publishing], so the repository holds no crates.io
+token. This one-time setup must be in place:
 
-1. The repository's `release` GitHub Environment exists (Settings →
-   Environments). Required reviewers can be configured here to gate the
-   publish step on a manual approval.
-2. A Trusted Publisher entry exists on
-   [crates.io for `arcjet-gravity`](https://crates.io/crates/arcjet-gravity/settings)
-   with:
+1. A `release` environment exists under the repository's Settings →
+   Environments, with required reviewers. The publish job waits for one of
+   them to approve.
+2. `arcjet-gravity` has a Trusted Publisher entry under its
+   [crates.io settings](https://crates.io/crates/arcjet-gravity/settings):
    - Repository owner: `arcjet`
    - Repository name: `gravity`
    - Workflow filename: `release.yml`
    - Environment: `release`
 
-   This must be added by a crate owner. Members of the `arcjet/rust-team`
-   GitHub team inherit owner access via the team owner on the crate.
+   A user owner of the crate must add it. Membership of the
+   `github:arcjet:rust-team` team owner is not enough.
 
 [trusted-publishing]: https://crates.io/docs/trusted-publishing
 
 ## Process
 
-1. Update the version in `cmd/gravity/Cargo.toml` and land the change on `main`.
-2. Tag the release commit and push the tag:
+1. Set `version` in `cmd/gravity/Cargo.toml`, run `cargo build` so
+   `Cargo.lock` matches, and land the change on `main`.
+2. Tag that commit on `main` and push the tag:
+
    ```sh
    git tag v0.1.0
    git push origin v0.1.0
    ```
-3. The [Release workflow](.github/workflows/release.yml) runs automatically:
-   1. **Test** — runs the full test suite (cargo test, go test, snapshot tests).
-   2. **Publish** — authenticates to crates.io via Trusted Publishing and
-      publishes `arcjet-gravity`. If required reviewers are configured on the
-      `release` environment, this step waits for approval first.
-   3. **GitHub Release** — creates a GitHub Release with auto-generated notes.
-4. Verify the release on [crates.io](https://crates.io/crates/arcjet-gravity)
-   and on the repository's
-   [Releases page](https://github.com/arcjet/gravity/releases).
+
+3. The workflow runs these jobs:
+   1. **Preflight** checks that the tag is `v` followed by a semver version,
+      that it matches the crate's version, that `main` holds the tagged commit,
+      and that crates.io does not already have the version. Its summary names
+      the tag, commit and version.
+   2. **Test** runs `ci.yml`, the same gate as pull requests.
+   3. **Publish** waits for approval on the `release` environment, then
+      publishes to crates.io.
+   4. **Create GitHub Release** creates a release with generated notes.
+4. Check the version on [crates.io](https://crates.io/crates/arcjet-gravity)
+   and the [Releases page](https://github.com/arcjet/gravity/releases).
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org/). While the
-project is in early development (`0.x`), minor version bumps may include
-breaking changes.
+Gravity follows [Semantic Versioning](https://semver.org/). Under `0.x`, a minor
+version bump can break compatibility. Under `0.0.x`, every version does.
 
 ## Troubleshooting
 
-- **Publish fails with an authentication error**: confirm the Trusted Publisher
-  entry on crates.io matches the repository, workflow filename, and environment
-  name exactly. The `permissions: id-token: write` block must be present on
-  the `publish` job.
-- **Publish fails with version conflict**: the version in `Cargo.toml` must be
-  greater than the latest published version on crates.io. You cannot re-publish
-  a version that has already been published.
-- **Tests fail**: the release is aborted. Fix the issue on `main`, delete the
-  tag (`git push origin :refs/tags/v0.1.0`), and start again.
+- **Preflight fails**: nothing was published. Fix the cause on `main`, delete
+  the tag (`git push origin :refs/tags/v0.1.0`), and tag again.
+- **Test fails**: nothing was published. Proceed as for a preflight failure.
+- **Publish fails with an authentication error**: check that the Trusted
+  Publisher entry matches the repository, workflow filename and environment
+  name exactly. Then re-run the failed jobs; the tag can stay.
+- **GitHub Release fails after publishing**: crates.io already has the
+  version, so do not re-tag. Re-run the failed job, or run
+  `gh release create v0.1.0 --verify-tag --generate-notes`.

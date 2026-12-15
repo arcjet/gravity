@@ -1,97 +1,154 @@
 name: Release
 
+# Surfaces the tag being released in the run list and the environment
+# approval notification.
+run-name: "Release ${{ github.ref_name }} to crates.io"
+
 on:
   push:
     tags:
-      - "v*"
+      # Publish on any tag starting with a `v`, e.g., v0.1.0
+      - v*
 
 permissions:
   contents: read
 
+# One release at a time. Queue rather than cancel so an in-flight publish
+# always finishes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  test:
-    name: Test before release
+  # Runs without approval so the release environment reviewer can check the
+  # tag and version before approving the gated publish job.
+  preflight:
+    name: Preflight
     runs-on: ubuntu-latest
-    steps:
-      - name: Step Security
-        uses: step-security/harden-runner@6c3c2f2c1c457b00c10c4848d6f5491db3b629df # v2.18.0
-        with:
-          disable-sudo-and-containers: true
-          egress-policy: block
-          allowed-endpoints: >
-            api.github.com:443
-            objects.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            github.com:443
-            index.crates.io:443
-            static.crates.io:443
-            static.rust-lang.org:443
-            proxy.golang.org:443
-
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Install Go
-        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
-        with:
-          go-version: stable
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
-        with:
-          toolchain: stable
-
-      - name: cargo build
-        run: cargo build --locked --verbose
-        env:
-          CARGO_TERM_COLOR: always
-
-      - name: cargo test
-        run: cargo test --locked --verbose
-        env:
-          CARGO_TERM_COLOR: always
-
-      - name: go test
-        run: |
-          go generate ./...
-          go test ./...
-
-      - name: run snapshot tests
-        run: cargo test --locked --verbose --test cli
-
-  publish:
-    name: Publish to crates.io
-    needs: test
-    runs-on: ubuntu-latest
-    environment:
-      name: release
     permissions:
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
       - name: Step Security
-        uses: step-security/harden-runner@6c3c2f2c1c457b00c10c4848d6f5491db3b629df # v2.18.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           disable-sudo-and-containers: true
           egress-policy: block
           allowed-endpoints: >
+            github.com:443
             crates.io:443
             index.crates.io:443
             static.crates.io:443
             static.rust-lang.org:443
-            github.com:443
-            token.actions.githubusercontent.com:443
 
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The full history, so the next step can check that main holds the tag.
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+        run: rustup toolchain install --no-self-update
+
+      - name: Check the tag
+        id: check
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG_NAME' is not 'v' followed by a semver version."
+            exit 1
+          fi
+          expected="${TAG_NAME#v}"
+
+          actual="$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "arcjet-gravity") | .version')"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error file=cmd/gravity/Cargo.toml::arcjet-gravity is version '$actual', not '$expected'; bump it on main and re-tag."
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag '$TAG_NAME' ($GITHUB_SHA) is not on main."
+            exit 1
+          fi
+
+          # crates.io refuses a version it already holds, so fail before approval.
+          status="$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H 'User-Agent: arcjet-gravity-release (https://github.com/arcjet/gravity)' \
+            "https://crates.io/api/v1/crates/arcjet-gravity/$expected")"
+          if [ "$status" = "200" ]; then
+            echo "::error::arcjet-gravity $expected is already on crates.io."
+            exit 1
+          elif [ "$status" != "404" ]; then
+            echo "::error::crates.io answered $status for arcjet-gravity $expected."
+            exit 1
+          fi
+
+          echo "version=$expected" >> "$GITHUB_OUTPUT"
+
+      - name: Summarize the release request
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          {
+            echo "## Release request"
+            echo "- tag: \`$TAG_NAME\` (\`$GITHUB_SHA\`)"
+            echo "- crate: \`arcjet-gravity\` \`$VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The same gate as every pull request and push to main.
+  test:
+    name: Test
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish to crates.io
+    needs: [preflight, test]
+    runs-on: ubuntu-latest
+    # Create this environment under Settings -> Environments, with required
+    # reviewers to gate the publish. The crates.io Trusted Publisher entry names
+    # it. Preflight runs ungated so the reviewer sees what they approve; see
+    # https://github.com/arcjet/arcjet/blob/main/docs/adrs/2026-07-08-preflight-visibility-for-gated-workflows.md
+    environment:
+      name: release
+      url: https://crates.io/crates/arcjet-gravity/${{ needs.preflight.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Step Security
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
-          toolchain: stable
+          disable-sudo-and-containers: true
+          egress-policy: block
+          # The OIDC token comes from a *.actions.githubusercontent.com host.
+          allowed-endpoints: >
+            github.com:443
+            *.actions.githubusercontent.com:443
+            crates.io:443
+            index.crates.io:443
+            static.crates.io:443
+            static.rust-lang.org:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install --no-self-update
 
       - name: Authenticate with crates.io
         id: auth
-        uses: rust-lang/crates-io-auth-action@bbd81622f20ce9e2dd9622e3218b975523e45bbe # v1.0.4
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish
         run: cargo publish -p arcjet-gravity --locked
@@ -107,19 +164,15 @@ jobs:
       contents: write
     steps:
       - name: Step Security
-        uses: step-security/harden-runner@6c3c2f2c1c457b00c10c4848d6f5491db3b629df # v2.18.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           disable-sudo-and-containers: true
           egress-policy: block
           allowed-endpoints: >
             api.github.com:443
-            github.com:443
-            uploads.github.com:443
-
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" --generate-notes
+          TAG_NAME: ${{ github.ref_name }}
+        run: gh release create "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

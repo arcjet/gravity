@@ -93,6 +93,11 @@ them, and `just test-go` runs them and then the Go tests:
 just test-go
 ```
 
+## Releasing
+
+Pushing a `v*` tag publishes to crates.io after approval. `RELEASE.md`
+describes the process.
+
 ## Project Structure
 
 ```text
