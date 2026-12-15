@@ -5,7 +5,7 @@ use wit_bindgen_core::{
     abi::{AbiVariant, LiftLower, WasmType},
     wit_parser::{
         Case, Function, InterfaceId, Param, Resolve, SizeAlign, Type, TypeDefKind, TypeId, World,
-        WorldItem,
+        WorldId, WorldItem,
     },
 };
 
@@ -337,15 +337,24 @@ impl<'a> ImportAnalyzer<'a> {
 /// Code generator for imports - takes analysis results and generates Go code
 pub struct ImportCodeGenerator<'a> {
     resolve: &'a Resolve,
+    /// The world the imports belong to. wit-parser uses it to tell how a
+    /// `borrow<T>` is represented in core Wasm.
+    world: WorldId,
     analyzed: &'a AnalyzedImports,
     sizes: &'a SizeAlign,
 }
 
 impl<'a> ImportCodeGenerator<'a> {
     /// Create a new import code generator with the given imports and analyzed results.
-    pub fn new(resolve: &'a Resolve, analyzed: &'a AnalyzedImports, sizes: &'a SizeAlign) -> Self {
+    pub fn new(
+        resolve: &'a Resolve,
+        world: WorldId,
+        analyzed: &'a AnalyzedImports,
+        sizes: &'a SizeAlign,
+    ) -> Self {
         Self {
             resolve,
+            world,
             analyzed,
             sizes,
         }
@@ -570,9 +579,9 @@ impl<'a> ImportCodeGenerator<'a> {
     ) -> Tokens<Go> {
         let func_name = &method.name;
 
-        let wasm_sig = self
-            .resolve
-            .wasm_signature(AbiVariant::GuestImport, &method.wit_function);
+        let wasm_sig =
+            self.resolve
+                .wasm_signature(self.world, AbiVariant::GuestImport, &method.wit_function);
         let result = if wasm_sig.results.is_empty() {
             GoResult::Empty
         } else if wasm_sig.results.len() == 1 {
@@ -585,6 +594,7 @@ impl<'a> ImportCodeGenerator<'a> {
         // Magic
         wit_bindgen_core::abi::call(
             self.resolve,
+            self.world,
             AbiVariant::GuestImport,
             LiftLower::LiftArgsLowerResults,
             &method.wit_function,
@@ -685,7 +695,12 @@ mod tests {
     /// fixture's resolve and sizes.
     fn host_function(fixture: &Fixture, method: &InterfaceMethod) -> String {
         let analyzed = empty_analysis();
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let param_name = GoIdentifier::private("handler");
         generator
             .generate_host_function_builder(method, &param_name)
@@ -977,7 +992,12 @@ mod tests {
         let analyzed = analyzer.analyze();
 
         // Generate
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let mut tokens = Tokens::<Go>::new();
         generator.format_into(&mut tokens);
 
@@ -1047,7 +1067,12 @@ mod tests {
 
         // Generating the record must not produce the self-referential alias
         // `type Foo Foo`.
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let mut tokens = Tokens::<Go>::new();
         generator.format_into(&mut tokens);
         let output = tokens.to_string().unwrap();
@@ -1299,7 +1324,12 @@ mod tests {
             }",
         );
         let analyzed = ImportAnalyzer::new(&fixture.resolve, fixture.world()).analyze();
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let mut tokens = Tokens::new();
         generator.format_into(&mut tokens);
         let generated = tokens.to_string().unwrap();
@@ -1384,7 +1414,12 @@ mod tests {
             }",
         );
         let analyzed = ImportAnalyzer::new(&fixture.resolve, fixture.world()).analyze();
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let mut tokens = Tokens::new();
         generator.format_into(&mut tokens);
         let generated = tokens.to_string().unwrap();
@@ -1421,7 +1456,12 @@ mod tests {
             }",
         );
         let analyzed = ImportAnalyzer::new(&fixture.resolve, fixture.world()).analyze();
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let mut tokens = Tokens::new();
         generator.format_into(&mut tokens);
         let generated = tokens.to_string().unwrap();
@@ -1459,7 +1499,12 @@ mod tests {
         );
         assert!(!analyzed.interfaces[0].needs_host());
 
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         assert!(
             generator.import_chains().is_empty(),
             "no host module for a types-only interface"
@@ -1512,7 +1557,12 @@ mod tests {
             }",
         );
         let analyzed = ImportAnalyzer::new(&fixture.resolve, fixture.world()).analyze();
-        let generator = ImportCodeGenerator::new(&fixture.resolve, &analyzed, &fixture.sizes);
+        let generator = ImportCodeGenerator::new(
+            &fixture.resolve,
+            fixture.world_id,
+            &analyzed,
+            &fixture.sizes,
+        );
         let mut tokens = Tokens::new();
         generator.format_into(&mut tokens);
         let generated = tokens.to_string().unwrap();

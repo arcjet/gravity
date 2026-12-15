@@ -1,7 +1,7 @@
 use genco::prelude::*;
 use wit_bindgen_core::wit_parser::{
     Function, InterfaceId, LiftLowerAbi, ManglingAndAbi, Param, Resolve, SizeAlign, WasmExport,
-    WasmExportKind, World, WorldItem, WorldKey,
+    WasmExportKind, World, WorldId, WorldItem, WorldKey,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 
 pub struct ExportConfig<'a> {
     pub instance: &'a GoIdentifier,
-    pub world: &'a World,
+    pub world: WorldId,
     pub resolve: &'a Resolve,
     pub sizes: &'a SizeAlign,
     /// The analyzed imports, which also hold the exported interfaces' names
@@ -35,6 +35,10 @@ pub struct ExportGenerator<'a> {
 impl<'a> ExportGenerator<'a> {
     pub fn new(config: ExportConfig<'a>) -> Self {
         Self { config }
+    }
+
+    fn world(&self) -> &'a World {
+        &self.config.resolve.worlds[self.config.world]
     }
 
     /// Generate the Go function code for the given function.
@@ -79,6 +83,7 @@ impl<'a> ExportGenerator<'a> {
         let mut f = crate::Func::export(result, self.config.sizes).with_wasm_name(wasm_name);
         wit_bindgen_core::abi::call(
             self.config.resolve,
+            self.config.world,
             wit_bindgen_core::abi::AbiVariant::GuestExport,
             wit_bindgen_core::abi::LiftLower::LowerArgsLiftResults,
             func,
@@ -152,8 +157,7 @@ impl<'a> ExportGenerator<'a> {
         let accessor_name = String::from(&accessor);
         let wit_name = &analyzed.wit_name;
         let taken = self
-            .config
-            .world
+            .world()
             .exports
             .values()
             .filter_map(|item| match item {
@@ -169,8 +173,12 @@ impl<'a> ExportGenerator<'a> {
             );
         }
 
-        let types =
-            ImportCodeGenerator::new(resolve, self.config.analyzed_imports, self.config.sizes);
+        let types = ImportCodeGenerator::new(
+            resolve,
+            self.config.world,
+            self.config.analyzed_imports,
+            self.config.sizes,
+        );
         for typ in &analyzed.types {
             types.generate_type_definition(typ, tokens);
         }
@@ -199,7 +207,7 @@ impl<'a> ExportGenerator<'a> {
 
 impl FormatInto<Go> for ExportGenerator<'_> {
     fn format_into(self, tokens: &mut Tokens<Go>) {
-        for (key, item) in self.config.world.exports.iter() {
+        for (key, item) in self.world().exports.iter() {
             match item {
                 WorldItem::Function(func) => self.generate_function(
                     func,
@@ -231,7 +239,7 @@ mod tests {
         let analyzed = ImportAnalyzer::new(&fixture.resolve, fixture.world()).analyze();
         let config = ExportConfig {
             instance: &instance,
-            world: fixture.world(),
+            world: fixture.world_id,
             resolve: &fixture.resolve,
             sizes: &fixture.sizes,
             analyzed_imports: &analyzed,
@@ -516,7 +524,7 @@ mod tests {
         let analyzed = ImportAnalyzer::new(&fixture.resolve, fixture.world()).analyze();
         let config = ExportConfig {
             instance: &instance,
-            world: fixture.world(),
+            world: fixture.world_id,
             resolve: &fixture.resolve,
             sizes: &fixture.sizes,
             analyzed_imports: &analyzed,
