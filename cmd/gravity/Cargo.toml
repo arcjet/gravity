@@ -27,7 +27,7 @@ test = false
 [dependencies]
 clap = "=4.6.10"
 genco = "=0.20.0"
-wit-bindgen-core = "=0.64.0"
+wit-bindgen-core = "=0.64.1"
 wit-component = "=0.264.0"
 
 [dev-dependencies]
@@ -36,4 +36,4 @@ trycmd = { version = "=1.2.1", default-features = false, features = [
   "color-auto",
   "diff",
 ] }
-wit-bindgen = "=0.64.0"
+wit-bindgen = "=0.64.1"
